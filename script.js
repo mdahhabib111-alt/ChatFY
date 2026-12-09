@@ -1,572 +1,264 @@
-
-// ======================================
-// ChatFY - Main JavaScript
-// ======================================
-
-// DEMO CONTACTS
-const chats = [
-    {
-        id: 1,
-        name: "Rahim Ahmed",
-        email: "rahim@gmail.com",
-        avatar: "R",
-        color: "#7858dc",
-        online: true,
-        unread: 2,
-        bio: "Always connected with friends.",
-        lastMessage: "Hey! How are you?",
-        time: "09:30",
-        messages: [
-            { sender: "them", text: "Hello Ahsan! 👋", time: "09:25" },
-            { sender: "them", text: "How are you today?", time: "09:26" },
-            { sender: "me", text: "I'm fine! What about you? 😊", time: "09:28" },
-            { sender: "them", text: "Hey! How are you?", time: "09:30" }
-        ]
-    },
-    {
-        id: 2,
-        name: "Karim Hasan",
-        email: "karim@gmail.com",
-        avatar: "K",
-        color: "#d17a9e",
-        online: true,
-        unread: 0,
-        bio: "Enjoying life and technology.",
-        lastMessage: "Sent a photo 📷",
-        time: "09:15",
-        messages: [
-            { sender: "them", text: "Check out this photo!", time: "09:10" },
-            { sender: "me", text: "Looks great! 🔥", time: "09:15" }
-        ]
-    },
-    {
-        id: 3,
-        name: "Sadia Akter",
-        email: "sadia@gmail.com",
-        avatar: "S",
-        color: "#dd8b53",
-        online: false,
-        unread: 0,
-        bio: "Stay positive and keep smiling.",
-        lastMessage: "See you soon!",
-        time: "Yesterday",
-        messages: [
-            { sender: "them", text: "See you soon! ❤️", time: "Yesterday" }
-        ]
-    },
-    {
-        id: 4,
-        name: "Nafis Rahman",
-        email: "nafis@gmail.com",
-        avatar: "N",
-        color: "#3b9d9c",
-        online: false,
-        unread: 0,
-        bio: "Developer and tech enthusiast.",
-        lastMessage: "Nice work!",
-        time: "Monday",
-        messages: [
-            { sender: "them", text: "Nice work! 👏", time: "Monday" }
-        ]
-    }
-];
-
-let activeChatId = 1;
-let activeFilter = "all";
-let blockedContacts = new Set();
+/* ChatFY - no demo data. Contacts and messages are saved in this browser (localStorage). */
 
 const $ = (id) => document.getElementById(id);
+const COLORS = ['#8b5cf6', '#d9779b', '#e08a4f', '#3aa6a0', '#5b8def', '#c4b24a'];
 
-const chatList = $("chatList");
-const messageList = $("messageList");
-const messageInput = $("messageInput");
+let contacts = load('chatfy_contacts', []);
+let messages = load('chatfy_messages', {});
+let activeId = null;
+let currentFilter = 'all';
+const mediaCache = {}; // photos/videos only live for the current session
 
-// ======================================
-// HELPER FUNCTIONS
-// ======================================
+function load(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) || fallback; }
+    catch { return fallback; }
+}
+function save() {
+    localStorage.setItem('chatfy_contacts', JSON.stringify(contacts));
+    localStorage.setItem('chatfy_messages', JSON.stringify(messages));
+}
+function esc(s) {
+    return String(s).replace(/[&<>"']/g, (m) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const getContact = (id) => contacts.find((c) => c.id === id);
 
-function getActiveChat() {
-    return chats.find(chat => chat.id === activeChatId);
+/* ---------- Chat list ---------- */
+function lastPreview(c) {
+    const last = (messages[c.id] || []).slice(-1)[0];
+    if (!last) return 'Say hello!';
+    if (last.kind === 'image') return '▧ Photo';
+    if (last.kind === 'video') return '▷ Video';
+    if (last.kind === 'file') return '▤ ' + last.name;
+    return last.text;
 }
 
-function currentTime() {
-    return new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit"
-    });
-}
+function renderChatList() {
+    const list = $('chatList');
+    const q = $('searchInput').value.trim().toLowerCase();
 
-function escapeHTML(value) {
-    return String(value).replace(/[&<>"']/g, char => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-    })[char]);
-}
+    let shown = contacts.filter((c) => c.name.toLowerCase().includes(q));
+    if (currentFilter === 'unread') shown = shown.filter((c) => c.unread > 0);
+    if (currentFilter === 'online') shown = shown.filter((c) => c.online);
 
-// ======================================
-// RENDER CHAT LIST
-// ======================================
-
-function renderChats() {
-    const search = $("searchInput").value.toLowerCase();
-
-    const filteredChats = chats.filter(chat => {
-        const matchesSearch =
-            chat.name.toLowerCase().includes(search) ||
-            chat.email.toLowerCase().includes(search);
-
-        const matchesFilter =
-            activeFilter === "all" ||
-            (activeFilter === "unread" && chat.unread > 0) ||
-            (activeFilter === "online" && chat.online);
-
-        return matchesSearch && matchesFilter;
-    });
-
-    chatList.innerHTML = "";
-
-    if (filteredChats.length === 0) {
-        chatList.innerHTML =
-            '<p style="text-align:center;color:var(--muted);padding:25px;font-size:12px;">No conversations found.</p>';
+    if (!shown.length) {
+        list.innerHTML = contacts.length
+            ? '<p class="cf-empty">No matching conversations.</p>'
+            : '<p class="cf-empty">No conversations yet.<br>Tap <b>+</b> to add someone.</p>';
         return;
     }
 
-    filteredChats.forEach(chat => {
-        const item = document.createElement("div");
-
-        item.className =
-            "chat-item" + (chat.id === activeChatId ? " active" : "");
-
+    list.innerHTML = '';
+    shown.forEach((c) => {
+        const last = (messages[c.id] || []).slice(-1)[0];
+        const item = document.createElement('div');
+        item.className = 'cf-chat-item' + (c.id === activeId ? ' active' : '');
         item.innerHTML = `
-            <div class="avatar" style="background:${chat.color}">
-                ${escapeHTML(chat.avatar)}
+            <div class="avatar" style="background:${c.color}">${esc(c.name[0].toUpperCase())}</div>
+            <div class="cf-chat-meta">
+                <strong>${esc(c.name)}</strong>
+                <small>${esc(lastPreview(c))}</small>
             </div>
-
-            <div class="chat-details">
-                <h4>${escapeHTML(chat.name)}</h4>
-                <p>${escapeHTML(chat.lastMessage)}</p>
-            </div>
-
-            <div class="chat-meta">
-                <small>${escapeHTML(chat.time)}</small>
-                ${chat.unread > 0
-                    ? `<span class="unread-badge">${chat.unread}</span>`
-                    : ""}
-            </div>
-        `;
-
-        item.addEventListener("click", () => {
-            openChat(chat.id);
-        });
-
-        chatList.appendChild(item);
+            <span class="cf-chat-time">${last ? esc(last.time) : ''}</span>`;
+        item.onclick = () => openChat(c.id);
+        list.appendChild(item);
     });
 }
 
-// ======================================
-// OPEN CHAT
-// ======================================
-
+/* ---------- Open a chat ---------- */
 function openChat(id) {
-    const chat = chats.find(item => item.id === id);
+    const c = getContact(id);
+    if (!c) return;
+    activeId = id;
+    c.unread = 0;
+    save();
 
-    if (!chat || blockedContacts.has(id)) return;
-
-    activeChatId = id;
-    chat.unread = 0;
-
-    $("headerName").textContent = chat.name;
-    $("headerAvatar").textContent = chat.avatar;
-    $("headerAvatar").style.background = chat.color;
-
-    $("headerStatus").innerHTML = chat.online
+    $('headerAvatar').textContent = c.name[0].toUpperCase();
+    $('headerAvatar').style.background = c.color;
+    $('headerName').textContent = c.name;
+    $('headerStatus').innerHTML = c.online
         ? '<span class="online-dot"></span> Active now'
-        : "Offline";
+        : 'Offline';
 
-    $("infoName").textContent = chat.name;
-    $("infoEmail").textContent = chat.email;
-    $("infoAvatar").textContent = chat.avatar;
-    $("infoAvatar").style.background = chat.color;
-    $("infoBio").textContent = chat.bio;
+    $('infoAvatar').textContent = c.name[0].toUpperCase();
+    $('infoAvatar').style.background = c.color;
+    $('infoName').textContent = c.name;
+    $('infoEmail').textContent = c.email;
+    $('infoBio').textContent = 'Always connected with friends.';
+    $('blockBtn').textContent = c.blocked ? '✓ Unblock Contact' : '⊘ Block Contact';
 
-    $("blockBtn").textContent = "⊘ Block Contact";
-
+    document.body.classList.remove('no-chat');
+    document.body.classList.add('chat-open');
     renderMessages();
-    renderChats();
+    renderMedia();
+    renderChatList();
 }
 
-// ======================================
-// RENDER MESSAGES
-// ======================================
+function closeChat() {
+    activeId = null;
+    document.body.classList.remove('chat-open');
+    document.body.classList.add('no-chat');
+    renderChatList();
+}
 
+/* ---------- Messages ---------- */
 function renderMessages() {
-    const chat = getActiveChat();
-
-    if (!chat) return;
-
-    messageList.innerHTML = "";
-
-    chat.messages.forEach(message => {
-        const row = document.createElement("div");
-
-        row.className =
-            "message-row " +
-            (message.sender === "me" ? "sent" : "received");
-
-        const avatar = message.sender === "them"
-            ? `<div class="message-avatar">${escapeHTML(chat.avatar)}</div>`
-            : "";
-
-        let content = "";
-
-        if (message.type === "image") {
-            content = `
-                <a href="${message.url}" target="_blank">
-                    <img class="message-media"
-                         src="${message.url}" alt="Shared image">
-                </a>
-            `;
-        } else if (message.type === "video") {
-            content = `
-                <video class="message-video" controls>
-                    <source src="${message.url}" type="${escapeHTML(message.mimeType || "video/mp4")}">
-                </video>
-            `;
-        } else if (message.type === "file") {
-            content = `
-                <a class="file-link" href="${message.url}" download="${escapeHTML(message.name)}">
-                    📎 ${escapeHTML(message.name)}
-                </a>
-            `;
-        } else {
-            content = escapeHTML(message.text);
-        }
-
-        row.innerHTML = `
-            ${avatar}
-            <div class="message-content">
-                <div class="message-bubble">${content}</div>
-                <div class="message-time">
-                    ${escapeHTML(message.time)}
-                    ${message.sender === "me" ? " ✓✓" : ""}
-                </div>
-            </div>
-        `;
-
-        messageList.appendChild(row);
-    });
-
-    const area = $("messagesArea");
-    area.scrollTop = area.scrollHeight;
-}
-
-// ======================================
-// SEND TEXT MESSAGE
-// ======================================
-
-function sendMessage() {
-    const text = messageInput.value.trim();
-    const chat = getActiveChat();
-
-    if (!text || !chat) return;
-
-    if (blockedContacts.has(chat.id)) {
-        alert("This contact is blocked.");
+    const box = $('messageList');
+    const msgs = messages[activeId] || [];
+    if (!msgs.length) {
+        box.innerHTML = '<p class="cf-empty">No messages yet. Say hello!</p>';
         return;
     }
+    box.innerHTML = msgs.map((m, i) => {
+        let body;
+        const src = mediaCache[activeId + ':' + i];
+        if (m.kind === 'image') body = src ? `<img src="${src}" alt="photo">` : '▧ Photo';
+        else if (m.kind === 'video') body = src ? `<video src="${src}" controls></video>` : '▷ Video';
+        else if (m.kind === 'file') body = '▤ ' + esc(m.name);
+        else body = esc(m.text);
+        return `<div class="cf-msg sent">${body}<small>${esc(m.time)} ✓✓</small></div>`;
+    }).join('');
+    $('messagesArea').scrollTop = $('messagesArea').scrollHeight;
+}
 
-    const message = {
-        sender: "me",
-        text: text,
-        time: currentTime()
-    };
+function renderMedia() {
+    const msgs = (messages[activeId] || []).filter((m) => m.kind === 'image' || m.kind === 'video');
+    $('mediaGrid').innerHTML = msgs.length
+        ? msgs.slice(-6).map((m) => `<div>${m.kind === 'image' ? '▧' : '▷'}</div>`).join('')
+        : '<p class="cf-empty small">No shared media</p>';
+}
 
-    chat.messages.push(message);
-    chat.lastMessage = text;
-    chat.time = currentTime();
-
-    messageInput.value = "";
-
+function pushMessage(msg, file) {
+    const c = getContact(activeId);
+    if (!c) return;
+    if (c.blocked) { alert('You blocked this contact. Unblock to send messages.'); return; }
+    msg.time = nowTime();
+    (messages[activeId] ||= []).push(msg);
+    if (file) mediaCache[activeId + ':' + (messages[activeId].length - 1)] = URL.createObjectURL(file);
+    save();
     renderMessages();
-    renderChats();
+    renderMedia();
+    renderChatList();
 }
 
-$("sendBtn").addEventListener("click", sendMessage);
-
-messageInput.addEventListener("keydown", event => {
-    if (event.key === "Enter") {
-        sendMessage();
-    }
-});
-
-// ======================================
-// EMOJI PICKER
-// ======================================
-
-$("emojiBtn").addEventListener("click", () => {
-    $("emojiPicker").classList.toggle("show");
-    $("attachmentOptions").classList.remove("show");
-});
-
-document.querySelectorAll(".emoji-picker button").forEach(button => {
-    button.addEventListener("click", () => {
-        messageInput.value += button.textContent;
-        messageInput.focus();
-        $("emojiPicker").classList.remove("show");
-    });
-});
-
-// ======================================
-// ATTACHMENT MENU
-// ======================================
-
-$("attachBtn").addEventListener("click", () => {
-    $("attachmentOptions").classList.toggle("show");
-    $("emojiPicker").classList.remove("show");
-});
-
-$("imageBtn").addEventListener("click", () => {
-    $("imageInput").click();
-});
-
-$("videoBtn").addEventListener("click", () => {
-    $("videoInput").click();
-});
-
-$("fileBtn").addEventListener("click", () => {
-    $("fileInput").click();
-});
-
-function sendFile(file, type) {
-    if (!file) return;
-
-    const chat = getActiveChat();
-
-    if (!chat) return;
-
-    if (blockedContacts.has(chat.id)) {
-        alert("This contact is blocked.");
-        return;
-    }
-
-    const maxSize = 50 * 1024 * 1024;
-
-    if (file.size > maxSize) {
-        alert("File size must be 50 MB or less.");
-        return;
-    }
-
-    const url = URL.createObjectURL(file);
-
-    chat.messages.push({
-        sender: "me",
-        type: type,
-        url: url,
-        name: file.name,
-        mimeType: file.type,
-        time: currentTime()
-    });
-
-    chat.lastMessage =
-        type === "image" ? "📷 Photo" :
-        type === "video" ? "🎬 Video" :
-        "📎 " + file.name;
-
-    chat.time = currentTime();
-
-    renderMessages();
-    renderChats();
-
-    $("attachmentOptions").classList.remove("show");
+function sendText() {
+    const input = $('messageInput');
+    const text = input.value.trim();
+    if (!text || !activeId) return;
+    pushMessage({ kind: 'text', text });
+    input.value = '';
 }
 
-$("imageInput").addEventListener("change", event => {
-    const file = event.target.files[0];
+$('sendBtn').onclick = sendText;
+$('messageInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendText(); });
 
-    if (file) sendFile(file, "image");
-
-    event.target.value = "";
+/* ---------- Emoji + attachments ---------- */
+$('emojiBtn').onclick = (e) => { e.stopPropagation(); $('emojiPicker').classList.toggle('open'); };
+$('emojiPicker').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => { $('messageInput').value += b.textContent; $('messageInput').focus(); };
+});
+$('attachBtn').onclick = (e) => { e.stopPropagation(); $('attachmentOptions').classList.toggle('open'); };
+document.addEventListener('click', () => {
+    $('emojiPicker').classList.remove('open');
+    $('attachmentOptions').classList.remove('open');
 });
 
-$("videoInput").addEventListener("change", event => {
-    const file = event.target.files[0];
+$('imageBtn').onclick = () => $('imageInput').click();
+$('videoBtn').onclick = () => $('videoInput').click();
+$('fileBtn').onclick = () => $('fileInput').click();
 
-    if (file) sendFile(file, "video");
-
-    event.target.value = "";
-});
-
-$("fileInput").addEventListener("change", event => {
-    const file = event.target.files[0];
-
-    if (file) sendFile(file, "file");
-
-    event.target.value = "";
-});
-
-// ======================================
-// SEARCH CHATS
-// ======================================
-
-$("searchInput").addEventListener("input", renderChats);
-
-document.querySelectorAll(".filter").forEach(button => {
-    button.addEventListener("click", () => {
-        document.querySelectorAll(".filter").forEach(item => {
-            item.classList.remove("active");
-        });
-
-        button.classList.add("active");
-        activeFilter = button.dataset.filter;
-
-        renderChats();
-    });
-});
-
-// ======================================
-// ADD CONTACT
-// ======================================
-
-$("newChatBtn").addEventListener("click", () => {
-    $("contactModal").classList.add("show");
-    $("modalMessage").textContent = "";
-});
-
-$("modalClose").addEventListener("click", () => {
-    $("contactModal").classList.remove("show");
-});
-
-$("contactModal").addEventListener("click", event => {
-    if (event.target === $("contactModal")) {
-        $("contactModal").classList.remove("show");
-    }
-});
-
-$("addContactBtn").addEventListener("click", () => {
-    const email = $("contactEmail").value.trim().toLowerCase();
-    const name = $("contactName").value.trim();
-
-    if (!email || !name) {
-        $("modalMessage").textContent =
-            "Please enter both name and email.";
-        return;
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        $("modalMessage").textContent =
-            "Please enter a valid email address.";
-        return;
-    }
-
-    if (chats.some(chat => chat.email === email)) {
-        $("modalMessage").textContent =
-            "This contact already exists.";
-        return;
-    }
-
-    const newChat = {
-        id: Date.now(),
-        name: name,
-        email: email,
-        avatar: name.charAt(0).toUpperCase(),
-        color: "#7655dc",
-        online: false,
-        unread: 0,
-        bio: "New ChatFY contact.",
-        lastMessage: "Start a conversation!",
-        time: "Now",
-        messages: []
+[['imageInput', 'image'], ['videoInput', 'video'], ['fileInput', 'file']].forEach(([id, kind]) => {
+    $(id).onchange = (e) => {
+        const f = e.target.files[0];
+        if (f && activeId) pushMessage({ kind, name: f.name }, kind === 'file' ? null : f);
+        e.target.value = '';
     };
-
-    chats.unshift(newChat);
-
-    $("contactEmail").value = "";
-    $("contactName").value = "";
-    $("contactModal").classList.remove("show");
-
-    openChat(newChat.id);
 });
 
-// ======================================
-// THEME SWITCH
-// ======================================
-
-$("themeBtn").addEventListener("click", () => {
-    document.body.classList.toggle("light");
-
-    const isLight = document.body.classList.contains("light");
-
-    $("themeBtn").textContent = isLight ? "☾" : "☼";
-    localStorage.setItem("chatfy-theme", isLight ? "light" : "dark");
-});
-
-if (localStorage.getItem("chatfy-theme") === "light") {
-    document.body.classList.add("light");
-    $("themeBtn").textContent = "☾";
+/* ---------- Add contact modal ---------- */
+function openModal() {
+    $('modalMessage').textContent = '';
+    $('contactModal').classList.add('open');
+    $('contactEmail').focus();
 }
+function closeModal() { $('contactModal').classList.remove('open'); }
 
-// ======================================
-// BLOCK CONTACT
-// ======================================
+$('newChatBtn').onclick = openModal;
+$('emptyAddBtn').onclick = openModal;
+$('contactsBtn').onclick = openModal;
+$('modalClose').onclick = closeModal;
+$('contactModal').addEventListener('click', (e) => { if (e.target === $('contactModal')) closeModal(); });
 
-$("blockBtn").addEventListener("click", () => {
-    const chat = getActiveChat();
+$('addContactBtn').onclick = () => {
+    const email = $('contactEmail').value.trim().toLowerCase();
+    let name = $('contactName').value.trim();
+    const note = $('modalMessage');
 
-    if (!chat) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { note.textContent = 'Please enter a valid email address.'; return; }
+    if (contacts.some((c) => c.email === email)) { note.textContent = 'This contact is already added.'; return; }
+    if (!name) name = email.split('@')[0];
 
-    if (blockedContacts.has(chat.id)) {
-        blockedContacts.delete(chat.id);
-        $("blockBtn").textContent = "⊘ Block Contact";
-        alert("Contact unblocked in this demo.");
-    } else {
-        blockedContacts.add(chat.id);
-        $("blockBtn").textContent = "Unblock Contact";
-        alert("Contact blocked in this demo.");
-    }
+    const c = {
+        id: Date.now().toString(),
+        name, email,
+        color: COLORS[contacts.length % COLORS.length],
+        unread: 0, online: false, blocked: false
+    };
+    contacts.unshift(c);
+    save();
+    $('contactEmail').value = '';
+    $('contactName').value = '';
+    closeModal();
+    openChat(c.id);
+};
+
+/* ---------- Search, filters ---------- */
+$('searchInput').oninput = renderChatList;
+document.querySelectorAll('.filter').forEach((btn) => {
+    btn.onclick = () => {
+        document.querySelectorAll('.filter').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentFilter = btn.dataset.filter;
+        renderChatList();
+    };
 });
 
-// ======================================
-// OTHER BUTTONS
-// ======================================
+/* ---------- Info panel, block, delete ---------- */
+$('closeInfoBtn').onclick = () => document.body.classList.add('info-hidden');
+$('infoToggleBtn').onclick = () => document.body.classList.toggle('info-hidden');
+$('backBtn').onclick = closeChat;
 
-$("contactsBtn").addEventListener("click", () => {
-    alert("Your contacts will appear in this section.");
-});
+$('blockBtn').onclick = () => {
+    const c = getContact(activeId);
+    if (!c) return;
+    c.blocked = !c.blocked;
+    save();
+    $('blockBtn').textContent = c.blocked ? '✓ Unblock Contact' : '⊘ Block Contact';
+};
 
-$("settingsBtn").addEventListener("click", () => {
-    alert("ChatFY settings will be added in a future update.");
-});
+$('deleteBtn').onclick = () => {
+    const c = getContact(activeId);
+    if (!c || !confirm('Delete ' + c.name + ' and all messages?')) return;
+    contacts = contacts.filter((x) => x.id !== c.id);
+    delete messages[c.id];
+    save();
+    closeChat();
+};
 
-$("messageSearchBtn").addEventListener("click", () => {
-    const query = prompt("Search in this conversation:");
+/* ---------- Theme + settings ---------- */
+if (localStorage.getItem('chatfy_theme') === 'light') document.body.classList.add('light');
+$('themeBtn').onclick = () => {
+    document.body.classList.toggle('light');
+    localStorage.setItem('chatfy_theme', document.body.classList.contains('light') ? 'light' : 'dark');
+};
+$('settingsBtn').onclick = () => alert('Settings coming soon.');
+$('messageSearchBtn').onclick = () => {
+    const q = prompt('Search in this chat:');
+    if (!q) return;
+    const hits = (messages[activeId] || []).filter((m) => (m.text || '').toLowerCase().includes(q.toLowerCase()));
+    alert(hits.length ? hits.length + ' message(s) found.' : 'No messages found.');
+};
 
-    if (!query) return;
-
-    const chat = getActiveChat();
-
-    const found = chat.messages.filter(message =>
-        (message.text || "").toLowerCase().includes(query.toLowerCase())
-    );
-
-    alert(
-        found.length
-            ? found.map(message => message.text).join("\n")
-            : "No matching messages found."
-    );
-});
-
-$("closeInfoBtn").addEventListener("click", () => {
-    document.querySelector(".info-panel").style.display = "none";
-});
-
-// ======================================
-// INITIALIZE CHATFY
-// ======================================
-
-renderChats();
-openChat(1);
-
-console.log("ChatFY initialized successfully!");
+/* ---------- Start ---------- */
+renderChatList();
